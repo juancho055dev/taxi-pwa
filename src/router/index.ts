@@ -3,6 +3,7 @@ import PassengerView from '../views/PassengerView.vue'
 import DriverView from '../views/DriverView.vue'
 import RideActiveView from '../views/RideActiveView.vue'
 import RideSummaryView from '../views/RideSummaryView.vue'
+import { supabase } from '../lib/supabase'
 import { getMyProfileRole, type UserProfileRole } from '../services/roleService'
 
 declare module 'vue-router' {
@@ -15,12 +16,26 @@ declare module 'vue-router' {
 
 let cachedProfile: { value: UserProfileRole | null; fetchedAt: number } | null = null
 const PROFILE_TTL_MS = 15_000
+let authListenerBound = false
 
 export function invalidateProfileRoleCache(): void {
   cachedProfile = null
 }
 
+function ensureAuthCacheListener(): void {
+  if (authListenerBound || typeof window === 'undefined') return
+  authListenerBound = true
+
+  supabase.auth.onAuthStateChange((_event, session) => {
+    invalidateProfileRoleCache()
+    if (!session?.user) {
+      cachedProfile = { value: null, fetchedAt: Date.now() }
+    }
+  })
+}
+
 async function getCachedProfileRole(): Promise<UserProfileRole | null> {
+  ensureAuthCacheListener()
   const now = Date.now()
   if (cachedProfile && now - cachedProfile.fetchedAt < PROFILE_TTL_MS) {
     return cachedProfile.value

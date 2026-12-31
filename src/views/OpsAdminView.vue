@@ -23,6 +23,8 @@ interface DriverAppRow {
   updated_at: string
 }
 
+type DriverDecision = 'approved' | 'rejected' | 'suspended'
+
 const router = useRouter()
 const isLoading = ref(false)
 const feedback = ref<string | null>(null)
@@ -52,10 +54,14 @@ const loadAll = async () => {
     bcvDate.value = rateCfg.effectiveDate
 
     if (appsRes.error) {
-      errorMsg.value = 'No se pudieron cargar las postulaciones (verifica RLS y que seas admin).'
+      console.error('[OpsAdmin loadAll]', appsRes.error)
+      errorMsg.value = 'No se pudieron cargar las postulaciones.'
       return
     }
     applications.value = (appsRes.data ?? []) as DriverAppRow[]
+  } catch (err) {
+    console.error('[OpsAdmin loadAll]', err)
+    errorMsg.value = 'No se pudieron cargar los datos operativos.'
   } finally {
     isLoading.value = false
   }
@@ -84,53 +90,44 @@ const saveBcvRate = async () => {
     )
 
     if (error) {
-      errorMsg.value = 'No se pudo guardar la tasa en Supabase.'
+      console.error('[OpsAdmin saveBcvRate]', error)
+      errorMsg.value = 'No se pudo guardar la tasa en este momento.'
       return
     }
 
     saveManualBcvLocal(num, bcvDate.value)
     feedback.value = `Tasa BCV actualizada a Bs. ${num.toFixed(2)} (${bcvDate.value}).`
+  } catch (err) {
+    console.error('[OpsAdmin saveBcvRate]', err)
+    errorMsg.value = 'No se pudo guardar la tasa BCV.'
   } finally {
     savingRate.value = false
   }
 }
 
-const setDriverStatus = async (
-  userId: string,
-  status: 'approved' | 'rejected' | 'suspended'
-) => {
+const setDriverStatus = async (userId: string, status: DriverDecision) => {
   feedback.value = null
   errorMsg.value = null
 
-  const { error: appErr } = await supabase
-    .from('driver_applications')
-    .update({ status, updated_at: new Date().toISOString() })
-    .eq('user_id', userId)
-
-  if (appErr) {
-    errorMsg.value = 'No se pudo actualizar driver_applications.'
-    return
-  }
-
-  const nextRole = status === 'approved' ? 'driver' : status === 'rejected' ? 'passenger' : 'driver_pending'
-
-  const { error: profErr } = await supabase
-    .from('profiles')
-    .update({
-      role: nextRole,
-      driver_status: status,
-      updated_at: new Date().toISOString()
+  try {
+    const { error: rpcError } = await supabase.rpc('review_driver_profile', {
+      target_user_id: userId,
+      decision: status
     })
-    .eq('id', userId)
 
-  if (profErr) {
-    errorMsg.value = 'Se actualizó la solicitud, pero falló actualizar profiles.'
-    return
+    if (rpcError) {
+      console.error('[OpsAdmin review_driver_profile]', rpcError)
+      errorMsg.value = 'No se pudo actualizar el estado del conductor.'
+      return
+    }
+
+    invalidateProfileRoleCache()
+    feedback.value = `Estado del conductor actualizado a: ${status}.`
+    await loadAll()
+  } catch (err) {
+    console.error('[OpsAdmin setDriverStatus]', err)
+    errorMsg.value = 'No se pudo procesar la decisión.'
   }
-
-  invalidateProfileRoleCache()
-  feedback.value = `Estado del conductor actualizado a: ${status}.`
-  await loadAll()
 }
 
 onMounted(loadAll)
@@ -157,7 +154,7 @@ onMounted(loadAll)
       <p v-if="feedback" class="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
         {{ feedback }}
       </p>
-      <p v-if="errorMsg" class="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+      <p v-if="errorMsg" class="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700" role="alert">
         {{ errorMsg }}
       </p>
 

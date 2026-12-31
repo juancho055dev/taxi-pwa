@@ -26,20 +26,48 @@ const acceptedDocs = ref(false)
 const isSubmitting = ref(false)
 const errorMsg = ref<string | null>(null)
 
+const mapApplicationError = (err: unknown): string => {
+  console.error('[Rumbbo DriverApplication]', err)
+  const msg =
+    typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message ?? '').toLowerCase()
+      : ''
+
+  if (msg.includes('duplicate') || msg.includes('unique')) {
+    return 'Ya existe una postulación registrada para este usuario.'
+  }
+  if (msg.includes('permission') || msg.includes('not authorized') || msg.includes('p0001')) {
+    return 'No se pudo actualizar el estado de verificación. Intenta nuevamente.'
+  }
+  return 'No se pudo enviar la postulación. Verifica tus datos e intenta de nuevo.'
+}
+
 const submitApplication = async () => {
   errorMsg.value = null
+
+  const cleanName = fullName.value.trim()
+  const cleanId = idNumber.value.trim()
+  const cleanPhone = phone.value.trim()
+  const cleanLicense = licenseNumber.value.trim()
+  const cleanBrand = vehicleBrand.value.trim()
+  const cleanModel = vehicleModel.value.trim()
+  const cleanPlate = plate.value.trim().toUpperCase()
+  const cleanPmPhone = pmPhone.value.trim()
+
   if (
-    !fullName.value.trim() ||
-    !idNumber.value.trim() ||
-    !phone.value.trim() ||
-    !licenseNumber.value.trim() ||
-    !vehicleBrand.value.trim() ||
-    !plate.value.trim() ||
-    !pmPhone.value.trim()
+    !cleanName ||
+    !cleanId ||
+    !cleanPhone ||
+    !cleanLicense ||
+    !cleanBrand ||
+    !cleanModel ||
+    !cleanPlate ||
+    !cleanPmPhone
   ) {
     errorMsg.value = 'Completa tus datos personales, vehículo y Pago Móvil.'
     return
   }
+
   if (!acceptedDocs.value) {
     errorMsg.value = 'Confirma que tu documentación y vehículo están vigentes.'
     return
@@ -47,54 +75,67 @@ const submitApplication = async () => {
 
   isSubmitting.value = true
   try {
-    const { data: auth } = await supabase.auth.getUser()
-    const uid = auth.user?.id
-    if (!uid) {
-      router.push({ path: '/login', query: { redirect: '/driver/onboarding' } })
+    const { data: auth, error: authError } = await supabase.auth.getUser()
+    if (authError) {
+      errorMsg.value = mapApplicationError(authError)
       return
     }
+
+    const uid = auth.user?.id
+    if (!uid) {
+      await router.push({ path: '/auth', query: { redirect: '/driver/onboarding' } })
+      return
+    }
+
+    const vehicleLabel = `${cleanBrand} ${cleanModel}`.trim()
 
     const { error: appError } = await supabase.from('driver_applications').upsert(
       {
         user_id: uid,
-        full_name: fullName.value.trim(),
-        id_number: idNumber.value.trim(),
-        phone: phone.value.trim(),
-        license_number: licenseNumber.value.trim(),
-        vehicle_brand: vehicleBrand.value.trim(),
-        vehicle_model: vehicleModel.value.trim(),
+        full_name: cleanName,
+        id_number: cleanId,
+        phone: cleanPhone,
+        license_number: cleanLicense,
+        vehicle_brand: cleanBrand,
+        vehicle_model: cleanModel,
         vehicle_year: Number(vehicleYear.value) || 2020,
-        plate: plate.value.trim().toUpperCase(),
+        plate: cleanPlate,
         category: category.value,
         pm_bank: pmBank.value.trim(),
-        pm_phone: pmPhone.value.trim(),
-        pm_id_number: (pmIdNumber.value || idNumber.value).trim(),
-        pm_holder: (pmHolder.value || fullName.value).trim(),
+        pm_phone: cleanPmPhone,
+        pm_id_number: (pmIdNumber.value || cleanId).trim(),
+        pm_holder: (pmHolder.value || cleanName).trim(),
         status: 'pending_review',
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
       },
       { onConflict: 'user_id' }
     )
 
     if (appError) {
-      errorMsg.value = 'No se pudo enviar la postulación.'
+      errorMsg.value = mapApplicationError(appError)
       return
     }
 
-    // Queda en verificación (nunca aprueba automáticamente)
-    await supabase
+    // Solo campos permitidos al usuario en profiles (rol/estado los aprueba el admin vía RPC)
+    const { error: profileError } = await supabase
       .from('profiles')
       .update({
-        role: 'driver_pending',
-        driver_status: 'pending_review',
-        full_name: fullName.value.trim(),
-        phone: phone.value.trim(),
-        updated_at: new Date().toISOString()
+        full_name: cleanName,
+        phone: cleanPhone,
+        vehicle_model: vehicleLabel,
+        vehicle_plate: cleanPlate,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', uid)
 
+    if (profileError) {
+      console.warn('[Rumbbo Profile Sync]', profileError)
+    }
+
     invalidateProfileRoleCache()
-    router.replace('/driver/pending')
+    await router.replace('/driver/pending')
+  } catch (err) {
+    errorMsg.value = mapApplicationError(err)
   } finally {
     isSubmitting.value = false
   }
@@ -104,7 +145,7 @@ const submitApplication = async () => {
 <template>
   <div class="min-h-dvh bg-slate-50 pb-10">
     <header class="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-3 flex items-center gap-3">
-      <button @click="router.back()" class="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center">
+      <button type="button" @click="router.back()" class="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center">
         <ArrowLeft class="w-4 h-4" />
       </button>
       <div>
@@ -169,7 +210,7 @@ const submitApplication = async () => {
         <span>Declaro que cuento con RC vigente, licencia al día y vehículo operativo para prestar servicio.</span>
       </label>
 
-      <p v-if="errorMsg" class="text-xs font-semibold text-rose-600">{{ errorMsg }}</p>
+      <p v-if="errorMsg" class="text-xs font-semibold text-rose-600" role="alert">{{ errorMsg }}</p>
 
       <button
         type="button"

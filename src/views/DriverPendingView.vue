@@ -1,28 +1,52 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Clock, ShieldX, LogOut } from 'lucide-vue-next'
+import { Clock, ShieldX, LogOut, ArrowLeft } from 'lucide-vue-next'
 import { supabase } from '../lib/supabase'
 import { getMyProfileRole, type DriverStatus } from '../services/roleService'
 import { invalidateProfileRoleCache } from '../router'
 
 const router = useRouter()
 const status = ref<DriverStatus>('pending_review')
+const isSigningOut = ref(false)
 
 onMounted(async () => {
-  const profile = await getMyProfileRole()
-  if (!profile) return
-  if (profile.role === 'driver' && profile.driver_status === 'approved') {
-    router.replace('/driver')
-    return
+  try {
+    const profile = await getMyProfileRole()
+    if (!profile) return
+
+    if (profile.role === 'admin') {
+      await router.replace('/ops')
+      return
+    }
+
+    if (profile.role === 'driver' && profile.driver_status === 'approved') {
+      await router.replace('/driver')
+      return
+    }
+
+    status.value = profile.driver_status
+  } catch (err) {
+    console.error('[DriverPendingView onMounted]', err)
   }
-  status.value = profile.driver_status
 })
 
+const goHome = async () => {
+  await router.replace('/')
+}
+
 const signOut = async () => {
-  await supabase.auth.signOut()
-  invalidateProfileRoleCache()
-  router.replace('/login')
+  isSigningOut.value = true
+  try {
+    const { error } = await supabase.auth.signOut()
+    if (error) {
+      console.error('[DriverPendingView signOut]', error)
+    }
+    invalidateProfileRoleCache()
+    await router.replace('/login')
+  } finally {
+    isSigningOut.value = false
+  }
 }
 </script>
 
@@ -49,14 +73,26 @@ const signOut = async () => {
         }}
       </p>
 
-      <button
-        type="button"
-        @click="signOut"
-        class="w-full py-3 rounded-2xl border border-slate-300 text-slate-700 font-bold text-sm inline-flex items-center justify-center gap-2"
-      >
-        <LogOut class="w-4 h-4" />
-        Cerrar sesión
-      </button>
+      <div class="space-y-2 pt-1">
+        <button
+          type="button"
+          @click="goHome"
+          class="w-full py-3 rounded-2xl bg-blue-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2"
+        >
+          <ArrowLeft class="w-4 h-4" />
+          Volver al inicio
+        </button>
+
+        <button
+          type="button"
+          :disabled="isSigningOut"
+          @click="signOut"
+          class="w-full py-3 rounded-2xl border border-slate-300 text-slate-700 font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          <LogOut class="w-4 h-4" />
+          {{ isSigningOut ? 'Saliendo...' : 'Cerrar sesión' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
