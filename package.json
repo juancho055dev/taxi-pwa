@@ -1,0 +1,22 @@
+{
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "@turf/turf": "^7.5.1",
+    "lucide-vue-next": "^1.0.0",
+    "maplibre-gl": "^6.23.1",
+    "pinia": "^4.1.1",
+    "vue-router": "^5.7.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "tailwindcss": "^4.3.5",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "type": "module"
+}
